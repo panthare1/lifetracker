@@ -1,0 +1,8 @@
+{
+  "supabaseUrl": "https://YOUR-PROJECT.supabase.co",
+  "supabaseKey": "YOUR-PUBLISHABLE-OR-ANON-KEY",
+  "syncKey": "the same secret you put in schema.sql",
+  "deviceName": "pc-home",
+  "idleSeconds": 120,
+  "idleExemptApps": ["vlc", "mpc-hc64", "PotPlayerMini64"]
+}

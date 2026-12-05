@@ -1,0 +1,21 @@
+# Secrets
+pc-agent/config.json
+
+# Screenshots (may show keys)
+*.jpg
+*.png
+
+# Build output
+*.apk
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/.idea/
+android/.kotlin/
+*.iml
+
+# Packed copies of the APK, shortcuts
+*.zip
+*.rar
+*.lnk

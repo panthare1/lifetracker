@@ -1,0 +1,523 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LifeTracker</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+<style>
+  :root {
+    color-scheme: light;
+    --page: #f4f3f0; --surface-1: #fcfcfb; --border: #e3e2dd;
+    --text-primary: #0b0b0b; --text-secondary: #52514e; --text-muted: #7c7b76;
+    --grid: #ecebe7;
+    --series-1: #2a78d6; --series-2: #eb6834; --series-3: #1baf7a; --series-4: #eda100;
+    --series-5: #e87ba4; --series-6: #008300; --series-7: #6250d6; --series-8: #e34948;
+    --seq-0: #f1f6fd; --seq-1: #cde2fb; --seq-2: #9ec5f4; --seq-3: #6da7ec; --seq-4: #3987e5;
+    --seq-5: #256abf; --seq-6: #184f95; --seq-7: #0d366b;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: dark;
+      --page: #111110; --surface-1: #1a1a19; --border: #2d2d2b;
+      --text-primary: #f0efec; --text-secondary: #c3c2b7; --text-muted: #8f8e88;
+      --grid: #262624;
+      --series-1: #3987e5; --series-2: #d95926; --series-3: #199e70; --series-4: #c98500;
+      --series-5: #d55181; --series-6: #0ca30c; --series-7: #9085e9; --series-8: #e66767;
+      --seq-0: #1f2530; --seq-1: #0d366b; --seq-2: #104281; --seq-3: #184f95; --seq-4: #256abf;
+      --seq-5: #3987e5; --seq-6: #6da7ec; --seq-7: #b7d3f6;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--page); color: var(--text-primary);
+         font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  header { display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+           padding: 16px 24px; border-bottom: 1px solid var(--border); background: var(--surface-1);
+           position: sticky; top: 0; z-index: 5; }
+  header h1 { font-size: 18px; margin: 0 auto 0 0; letter-spacing: -0.01em; }
+  select, button, input { font: inherit; color: var(--text-primary); background: var(--surface-1);
+           border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; }
+  button { cursor: pointer; }
+  button:hover, select:hover { border-color: var(--text-muted); }
+  main { max-width: 1200px; margin: 0 auto; padding: 20px 24px 60px; }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-bottom: 16px; }
+  .tile, .card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 12px; }
+  .tile { padding: 14px 16px; }
+  .tile .label { color: var(--text-secondary); font-size: 12px; }
+  .tile .value { font-size: 26px; font-weight: 600; letter-spacing: -0.02em; margin-top: 2px; font-variant-numeric: tabular-nums; }
+  .tile .sub { color: var(--text-muted); font-size: 12px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(520px, 1fr)); gap: 16px; }
+  .card { padding: 16px 18px; min-width: 0; }
+  .card.wide { grid-column: 1 / -1; }
+  .card h2 { font-size: 15px; margin: 0 0 2px; }
+  .card .desc { color: var(--text-secondary); font-size: 12px; margin: 0 0 12px; }
+  .chart { position: relative; height: 260px; }
+  .legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--text-secondary); margin-bottom: 8px; }
+  .legend span::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 3px;
+           background: var(--c); margin-right: 6px; vertical-align: -1px; }
+  .tabs { display: flex; gap: 6px; margin-bottom: 10px; flex-wrap: wrap; }
+  .tabs button.on { background: var(--text-primary); color: var(--surface-1); border-color: var(--text-primary); }
+  /* heatmap */
+  .heat { display: grid; grid-template-columns: 36px repeat(24, 1fr); gap: 2px; font-size: 11px; color: var(--text-muted); }
+  .heat .cell { aspect-ratio: 1.6; border-radius: 3px; background: var(--seq-0); }
+  .heat .cell:hover { outline: 2px solid var(--text-primary); }
+  .heat .rl { display: flex; align-items: center; }
+  .heat .cl { text-align: center; }
+  .scale { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--text-muted); margin-top: 8px; }
+  .scale i { width: 18px; height: 10px; border-radius: 2px; display: inline-block; }
+  /* insights */
+  .insights { list-style: none; padding: 0; margin: 0; display: grid; gap: 10px; }
+  .insights li { padding: 10px 12px; border-radius: 8px; background: var(--page); }
+  .insights b { font-weight: 600; }
+  .insights .note { color: var(--text-muted); font-size: 12px; }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: 13px; }
+  th, td { text-align: right; padding: 6px 8px; border-bottom: 1px solid var(--border); }
+  th:first-child, td:first-child { text-align: left; }
+  th { color: var(--text-secondary); font-weight: 500; }
+  #tip { position: fixed; pointer-events: none; background: var(--text-primary); color: var(--surface-1);
+         padding: 6px 9px; border-radius: 6px; font-size: 12px; display: none; z-index: 10; white-space: nowrap; }
+  #msg { padding: 40px; text-align: center; color: var(--text-secondary); }
+  dialog { border: 1px solid var(--border); border-radius: 12px; background: var(--surface-1); color: var(--text-primary); width: min(480px, 92vw); }
+  dialog label { display: block; margin: 10px 0 4px; font-size: 12px; color: var(--text-secondary); }
+  dialog input { width: 100%; }
+  dialog .row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 16px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>LifeTracker</h1>
+  <select id="range" aria-label="Date range">
+    <option value="7">Last 7 days</option>
+    <option value="14" selected>Last 14 days</option>
+    <option value="30">Last 30 days</option>
+    <option value="90">Last 90 days</option>
+  </select>
+  <button id="reload">Refresh</button>
+  <button id="settingsBtn">Settings</button>
+</header>
+<main>
+  <div id="msg">Loading…</div>
+  <div id="content" hidden>
+    <div class="tiles" id="tiles"></div>
+    <div class="grid">
+      <section class="card wide">
+        <h2>Patterns we noticed</h2>
+        <p class="desc">Plain-language findings from your data. They get more reliable the more days you collect.</p>
+        <ul class="insights" id="insights"></ul>
+      </section>
+      <section class="card">
+        <h2>Screen time per day</h2>
+        <p class="desc">Hours the phone screen was on / the PC was actively used.</p>
+        <div class="legend" id="dailyLegend"></div>
+        <div class="chart"><canvas id="dailyChart"></canvas></div>
+      </section>
+      <section class="card">
+        <h2>Top apps</h2>
+        <p class="desc">Average minutes per day. Hover for opens and notifications.</p>
+        <div class="tabs" id="appTabs"></div>
+        <div class="chart"><canvas id="appsChart"></canvas></div>
+      </section>
+      <section class="card wide">
+        <h2>When you use your screens</h2>
+        <p class="desc">Average minutes of use in each hour, by day of week (all devices).</p>
+        <div class="tabs" id="heatTabs"></div>
+        <div class="heat" id="heat"></div>
+        <div class="scale" id="heatScale"></div>
+      </section>
+      <section class="card">
+        <h2>Sleep schedule</h2>
+        <p class="desc">Estimated from the longest overnight stretch with the phone screen off.</p>
+        <div class="chart"><canvas id="sleepChart"></canvas></div>
+      </section>
+      <section class="card">
+        <h2>Steps per day</h2>
+        <p class="desc">From the phone's step counter.</p>
+        <div class="chart"><canvas id="stepsChart"></canvas></div>
+      </section>
+      <section class="card">
+        <h2>Phone unlocks per day</h2>
+        <p class="desc">How often you picked up and unlocked the phone.</p>
+        <div class="chart"><canvas id="unlockChart"></canvas></div>
+      </section>
+      <section class="card">
+        <h2>Most notifications</h2>
+        <p class="desc">Apps that interrupt you most (average per day).</p>
+        <div class="chart"><canvas id="notifChart"></canvas></div>
+      </section>
+      <section class="card wide">
+        <h2>Daily table</h2>
+        <p class="desc">Every number behind the charts.</p>
+        <div style="overflow-x:auto"><table id="table"></table></div>
+      </section>
+    </div>
+  </div>
+</main>
+<div id="tip"></div>
+
+<dialog id="settings">
+  <form method="dialog">
+    <h2 style="margin:0 0 4px;font-size:17px">Connect to your database</h2>
+    <p class="desc" style="color:var(--text-secondary);margin:0">Saved only in this browser.</p>
+    <label for="sUrl">Supabase project URL</label>
+    <input id="sUrl" placeholder="https://xxxx.supabase.co">
+    <label for="sKey">Publishable / anon key</label>
+    <input id="sKey">
+    <label for="sSync">Sync key (secret from schema.sql)</label>
+    <input id="sSync" type="password">
+    <div class="row"><button value="cancel">Cancel</button><button id="sSave" value="ok">Save</button></div>
+  </form>
+</dialog>
+
+<script>
+const $ = s => document.querySelector(s);
+const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+const DOW = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
+const charts = {};
+let DATA = null;
+
+// ---------- settings ----------
+const cfg = () => JSON.parse(localStorage.getItem('lt-cfg') || '{}');
+function openSettings() {
+  const c = cfg(); $('#sUrl').value = c.url || ''; $('#sKey').value = c.key || ''; $('#sSync').value = c.sync || '';
+  $('#settings').showModal();
+}
+$('#settings').addEventListener('close', () => {
+  if ($('#settings').returnValue !== 'ok') return;
+  localStorage.setItem('lt-cfg', JSON.stringify({
+    url: $('#sUrl').value.trim().replace(/(\/rest\/v1)?\/*$/, ''), key: $('#sKey').value.trim(), sync: $('#sSync').value.trim() }));
+  load();
+});
+$('#settingsBtn').onclick = openSettings;
+$('#reload').onclick = load;
+$('#range').onchange = load;
+
+// ---------- data ----------
+async function fetchAll(table, filter) {
+  const c = cfg(), out = [];
+  for (let from = 0; ; from += 1000) {
+    const r = await fetch(`${c.url.replace(/(\/rest\/v1)?\/*$/, '')}/rest/v1/${table}?select=*&${filter}`, {
+      headers: { apikey: c.key, 'x-sync-key': c.sync, 'Range-Unit': 'items', Range: `${from}-${from + 999}` } });
+    if (!r.ok) throw new Error(`${table}: HTTP ${r.status} ${await r.text()}`);
+    const rows = await r.json(); out.push(...rows);
+    if (rows.length < 1000) return out;
+  }
+}
+const ymd = d => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+
+// ?demo in the URL shows generated sample data (no database needed).
+const DEMO = new URLSearchParams(location.search).has('demo');
+function demoData(start, n) {
+  let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const apps = [], sessions = [], unlocks = [], steps = [], sleep = [];
+  const phoneApps = [['com.instagram.android','Instagram',1.6],['com.google.android.youtube','YouTube',1.3],['com.whatsapp','WhatsApp',0.9],['com.zhiliaoapp.musically','TikTok',1.1],['com.android.chrome','Chrome',0.6],['com.spotify.music','Spotify',0.3],['com.google.android.gm','Gmail',0.2]];
+  const pcApps = [['chrome','Google Chrome',2.2],['Code','Visual Studio Code',1.8],['Discord','Discord',0.7],['explorer','File Explorer',0.2],['steam','Steam',0.5]];
+  for (let i = 0; i < n; i++) {
+    const d = new Date(start); d.setDate(d.getDate() + i); const day = ymd(d), we = d.getDay() % 6 === 0;
+    for (let h = 7; h < 24; h++) {
+      const w = (h >= 20 ? 1.6 : h >= 12 ? 1 : 0.6) * (we ? 1.3 : 1);
+      phoneApps.forEach(([id, name, f]) => { if (rnd() < 0.55) apps.push({ device: 'phone', day, hour: h, app_id: id, app_name: name, ms: Math.round(rnd() * 6e5 * f * w), launches: Math.round(rnd() * 4 * f), notifications: Math.round(rnd() * 3 * f) }); });
+      if (h >= 9 && h <= 23) pcApps.forEach(([id, name, f]) => { if (rnd() < 0.5) apps.push({ device: 'pc-home', day, hour: h, app_id: id, app_name: name, ms: Math.round(rnd() * 9e5 * f), launches: Math.round(rnd() * 3), notifications: 0 }); });
+      unlocks.push({ device: 'phone', day, hour: h, count: Math.round(rnd() * 6 * w) });
+      steps.push({ device: 'phone', day, hour: h, steps: Math.round(rnd() * (we ? 900 : 600) * (h > 16 && h < 20 ? 2 : 1)) });
+    }
+    for (let h = 8; h < 24; h += 1.5) { const s = new Date(d); s.setHours(Math.floor(h), Math.round((h % 1) * 60)); sessions.push({ device: 'phone', start_at: s.toISOString(), end_at: new Date(s.getTime() + rnd() * 50 * 6e4).toISOString() }); }
+    for (let h = 10; h < 23; h += 3) { const s = new Date(d); s.setHours(h); sessions.push({ device: 'pc-home', start_at: s.toISOString(), end_at: new Date(s.getTime() + (60 + rnd() * 100) * 6e4).toISOString() }); }
+    const bed = new Date(d); bed.setHours(23, 0); bed.setMinutes(bed.getMinutes() + Math.round(rnd() * 120));
+    const mins = Math.round(360 + rnd() * 150);
+    sleep.push({ device: 'phone', night: ymd(new Date(d.getTime() - 864e5)), start_at: new Date(bed.getTime() - 864e5).toISOString(), end_at: new Date(bed.getTime() - 864e5 + mins * 6e4).toISOString(), minutes: mins, wakeups: Math.round(rnd() * 3) });
+  }
+  return { apps, sessions, unlocks, steps, sleep };
+}
+
+async function load() {
+  const c = cfg();
+  if (DEMO) {
+    const n = +$('#range').value, start = new Date(); start.setHours(0,0,0,0); start.setDate(start.getDate() - (n - 1));
+    const days = []; for (let i = 0; i < n; i++) { const d = new Date(start); d.setDate(d.getDate() + i); days.push(ymd(d)); }
+    DATA = { ...demoData(start, n), days }; $('#msg').hidden = true; $('#content').hidden = false; render(); return;
+  }
+  if (!c.url || !c.key || !c.sync) { $('#msg').textContent = 'Open Settings and enter your Supabase details.'; $('#msg').hidden = false; $('#content').hidden = true; openSettings(); return; }
+  $('#msg').textContent = 'Loading…'; $('#msg').hidden = false;
+  const n = +$('#range').value;
+  const start = new Date(); start.setHours(0,0,0,0); start.setDate(start.getDate() - (n - 1));
+  const from = ymd(start);
+  try {
+    const [apps, sessions, unlocks, steps, sleep] = await Promise.all([
+      fetchAll('app_usage', `day=gte.${from}`),
+      fetchAll('screen_sessions', `start_at=gte.${start.toISOString()}`),
+      fetchAll('unlocks', `day=gte.${from}`),
+      fetchAll('steps', `day=gte.${from}`),
+      fetchAll('sleep', `night=gte.${ymd(new Date(start.getTime() - 864e5))}`),
+    ]);
+    const days = []; for (let i = 0; i < n; i++) { const d = new Date(start); d.setDate(d.getDate() + i); days.push(ymd(d)); }
+    DATA = { apps, sessions, unlocks, steps, sleep, days };
+    if (!apps.length && !sessions.length) { $('#msg').textContent = 'Connected, but no data yet. Sync the phone app / start the PC agent.'; $('#content').hidden = true; return; }
+    $('#msg').hidden = true; $('#content').hidden = false;
+    render();
+  } catch (e) {
+    $('#msg').textContent = 'Could not load data: ' + e.message;
+    $('#content').hidden = true;
+  }
+}
+
+// ---------- helpers ----------
+const sum = a => a.reduce((x, y) => x + y, 0);
+const avg = a => a.length ? sum(a) / a.length : NaN;
+const fmtH = min => isNaN(min) ? '—' : (min >= 60 ? `${Math.floor(min / 60)}h ${Math.round(min % 60)}m` : `${Math.round(min)}m`);
+const fmtClock = h => { h = ((h % 24) + 24) % 24; const m = Math.round(h * 60); return `${String(Math.floor(m / 60) % 24).padStart(2,'0')}:${String(m % 60).padStart(2,'0')}`; };
+const dowOf = day => (new Date(day + 'T12:00:00').getDay() + 6) % 7;
+const short = day => new Date(day + 'T12:00:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+function pearson(xs, ys) {
+  const n = xs.length; if (n < 5) return NaN;
+  const mx = avg(xs), my = avg(ys); let a = 0, b = 0, c = 0;
+  for (let i = 0; i < n; i++) { a += (xs[i]-mx)*(ys[i]-my); b += (xs[i]-mx)**2; c += (ys[i]-my)**2; }
+  return a / Math.sqrt(b * c);
+}
+
+/** Minutes of screen sessions per device per day (sessions split at midnight). */
+function screenByDay(sessions) {
+  const m = {};
+  for (const s of sessions) {
+    let a = new Date(s.start_at).getTime(); const b = new Date(s.end_at).getTime();
+    while (a < b) {
+      const d = new Date(a); const next = new Date(d); next.setHours(24, 0, 0, 0);
+      const e = Math.min(b, next.getTime()); const k = ymd(d);
+      ((m[s.device] ??= {})[k] = (m[s.device][k] || 0) + (e - a) / 6e4);
+      a = e;
+    }
+  }
+  return m;
+}
+
+function baseOpts(extra = {}) {
+  const grid = css('--grid'), muted = css('--text-muted');
+  return Object.assign({
+    responsive: true, maintainAspectRatio: false, animation: false,
+    interaction: { mode: 'index', intersect: false },
+    plugins: { legend: { display: false },
+      tooltip: { backgroundColor: css('--text-primary'), titleColor: css('--surface-1'), bodyColor: css('--surface-1'),
+                 padding: 8, cornerRadius: 6, boxPadding: 4 } },
+    scales: {
+      x: { grid: { display: false }, ticks: { color: muted, maxRotation: 0, autoSkipPadding: 12 }, border: { color: grid } },
+      y: { grid: { color: grid }, ticks: { color: muted }, border: { display: false }, beginAtZero: true },
+    },
+  }, extra);
+}
+function draw(id, config) {
+  charts[id]?.destroy();
+  charts[id] = new Chart(document.getElementById(id), config);
+}
+const barStyle = color => ({ backgroundColor: color, borderRadius: 4, borderSkipped: 'start', maxBarThickness: 28, borderColor: css('--surface-1'), borderWidth: 0 });
+
+// ---------- render ----------
+let appDevice = null, heatDevice = 'all';
+function render() {
+  const { apps, sessions, unlocks, steps, sleep, days } = DATA;
+  const devices = [...new Set([...apps.map(a => a.device), ...sessions.map(s => s.device)])].sort();
+  const devColor = d => css(`--series-${devices.indexOf(d) % 8 + 1}`);
+  const isPhone = d => unlocks.some(u => u.device === d) || sleep.some(s => s.device === d) || apps.some(a => a.device === d && a.notifications > 0);
+  const today = ymd(new Date());
+  const fullDays = days.filter(d => d !== today);         // averages use completed days
+  const avgDays = fullDays.length ? fullDays : days;
+
+  const screen = screenByDay(sessions);
+  const unlockDay = {}; unlocks.forEach(u => unlockDay[u.day] = (unlockDay[u.day] || 0) + u.count);
+  const stepDay = {}; steps.forEach(s => stepDay[s.day] = (stepDay[s.day] || 0) + s.steps);
+  const sleepRows = sleep.filter(s => s.night >= ymd(new Date(new Date(days[0] + 'T12:00').getTime() - 864e5)))
+                         .sort((a, b) => a.night < b.night ? -1 : 1);
+  // hours after 18:00 for plotting the sleep window
+  const rel = iso => { const d = new Date(iso); let h = d.getHours() + d.getMinutes() / 60 - 18; return h < 0 ? h + 24 : h; };
+
+  // ---- tiles ----
+  const daysWithData = (obj) => avgDays.filter(d => obj[d] !== undefined);
+  const tiles = [];
+  for (const d of devices) {
+    const vals = avgDays.map(x => screen[d]?.[x] || 0).filter((v, i) => screen[d]?.[avgDays[i]] !== undefined);
+    tiles.push({ label: `Avg screen time · ${d}`, value: fmtH(avg(vals)), sub: `today ${fmtH(screen[d]?.[today] || 0)}`, color: devColor(d) });
+  }
+  const uD = daysWithData(unlockDay);
+  if (uD.length) tiles.push({ label: 'Avg unlocks / day', value: Math.round(avg(uD.map(d => unlockDay[d]))), sub: `today ${unlockDay[today] || 0}` });
+  const sD = daysWithData(stepDay);
+  if (sD.length) tiles.push({ label: 'Avg steps / day', value: Math.round(avg(sD.map(d => stepDay[d]))).toLocaleString(), sub: `today ${(stepDay[today] || 0).toLocaleString()}` });
+  if (sleepRows.length) {
+    const bed = avg(sleepRows.map(s => rel(s.start_at))), wake = avg(sleepRows.map(s => rel(s.end_at)));
+    tiles.push({ label: 'Avg sleep', value: fmtH(avg(sleepRows.map(s => s.minutes))), sub: `${fmtClock(bed + 18)} → ${fmtClock(wake + 18)}` });
+  }
+  $('#tiles').innerHTML = tiles.map(t => `<div class="tile"><div class="label">${t.color ? `<span style="display:inline-block;width:8px;height:8px;border-radius:2px;background:${t.color};margin-right:6px"></span>` : ''}${esc(t.label)}</div><div class="value">${t.value}</div><div class="sub">${t.sub}</div></div>`).join('');
+
+  // ---- daily screen time ----
+  $('#dailyLegend').innerHTML = devices.length > 1 ? devices.map(d => `<span style="--c:${devColor(d)}">${esc(d)}</span>`).join('') : '';
+  draw('dailyChart', { type: 'bar',
+    data: { labels: days.map(short), datasets: devices.map(d => ({ label: d, data: days.map(x => +((screen[d]?.[x] || 0) / 60).toFixed(2)), ...barStyle(devColor(d)), borderWidth: { left: 1, right: 1 } })) },
+    options: baseOpts({ plugins: { ...baseOpts().plugins, tooltip: { ...baseOpts().plugins.tooltip, callbacks: { label: c => ` ${c.dataset.label}: ${fmtH(c.raw * 60)}` } } },
+      scales: { ...baseOpts().scales, y: { ...baseOpts().scales.y, ticks: { color: css('--text-muted'), callback: v => v + 'h' } } } }) });
+
+  // ---- top apps ----
+  if (!devices.includes(appDevice)) appDevice = devices.find(isPhone) || devices[0];
+  $('#appTabs').innerHTML = devices.map(d => `<button class="${d === appDevice ? 'on' : ''}" data-d="${esc(d)}">${esc(d)}</button>`).join('');
+  $('#appTabs').onclick = e => { if (e.target.dataset.d) { appDevice = e.target.dataset.d; render(); } };
+  const nDays = Math.max(1, new Set(apps.filter(a => a.device === appDevice).map(a => a.day)).size);
+  const per = {};
+  apps.filter(a => a.device === appDevice).forEach(a => {
+    const p = per[a.app_id] ??= { name: a.app_name || a.app_id, ms: 0, launches: 0, notif: 0 };
+    p.ms += a.ms; p.launches += a.launches; p.notif += a.notifications;
+  });
+  const top = Object.values(per).sort((a, b) => b.ms - a.ms).slice(0, 10);
+  draw('appsChart', { type: 'bar',
+    data: { labels: top.map(t => t.name), datasets: [{ data: top.map(t => +(t.ms / 6e4 / nDays).toFixed(1)), ...barStyle(devColor(appDevice)) }] },
+    options: baseOpts({ indexAxis: 'y', interaction: { mode: 'nearest', axis: 'y', intersect: false },
+      plugins: { ...baseOpts().plugins, tooltip: { ...baseOpts().plugins.tooltip, callbacks: {
+        label: c => { const t = top[c.dataIndex]; return [` ${fmtH(c.raw)} per day`, ` opened ${(t.launches / nDays).toFixed(1)}× / day`, ...(t.notif ? [` ${(t.notif / nDays).toFixed(1)} notifications / day`] : [])]; } } } },
+      scales: { x: { ...baseOpts().scales.y, ticks: { color: css('--text-muted'), callback: v => v + 'm' } },
+                y: { grid: { display: false }, ticks: { color: css('--text-secondary') }, border: { display: false } } } }) });
+
+  // ---- heatmap ----
+  if (heatDevice !== 'all' && !devices.includes(heatDevice)) heatDevice = 'all';
+  $('#heatTabs').innerHTML = ['all', ...devices].map(d => `<button class="${d === heatDevice ? 'on' : ''}" data-d="${esc(d)}">${d === 'all' ? 'All devices' : esc(d)}</button>`).join('');
+  $('#heatTabs').onclick = e => { if (e.target.dataset.d) { heatDevice = e.target.dataset.d; render(); } };
+  const heat = Array.from({ length: 7 }, () => Array(24).fill(0));
+  const dowCount = Array(7).fill(0); days.forEach(d => dowCount[dowOf(d)]++);
+  apps.filter(a => heatDevice === 'all' || a.device === heatDevice).forEach(a => heat[dowOf(a.day)][a.hour] += a.ms / 6e4);
+  heat.forEach((row, i) => row.forEach((v, h) => row[h] = dowCount[i] ? v / dowCount[i] : 0));
+  const hMax = Math.max(1, ...heat.flat());
+  const step = v => v <= 0.5 ? 0 : Math.min(7, 1 + Math.floor((v / hMax) * 7));
+  let hh = '<div></div>' + Array.from({ length: 24 }, (_, h) => `<div class="cl">${h % 3 === 0 ? h : ''}</div>`).join('');
+  heat.forEach((row, i) => {
+    hh += `<div class="rl">${DOW[i]}</div>` + row.map((v, h) =>
+      `<div class="cell" style="background:var(--seq-${step(v)})" data-tip="${DOW[i]} ${String(h).padStart(2,'0')}:00–${String(h+1).padStart(2,'0')}:00 · ${fmtH(v)} avg"></div>`).join('');
+  });
+  $('#heat').innerHTML = hh;
+  $('#heatScale').innerHTML = 'less ' + [0,1,2,3,4,5,6,7].map(i => `<i style="background:var(--seq-${i})"></i>`).join('') + ` more (max ${fmtH(hMax)})`;
+
+  // ---- sleep ----
+  draw('sleepChart', { type: 'bar',
+    data: { labels: sleepRows.map(s => short(s.night)), datasets: [{ data: sleepRows.map(s => [rel(s.start_at), rel(s.end_at)]), ...barStyle(css('--series-7')), borderSkipped: false }] },
+    options: baseOpts({ interaction: { mode: 'nearest', axis: 'x', intersect: false },
+      plugins: { ...baseOpts().plugins, tooltip: { ...baseOpts().plugins.tooltip, callbacks: {
+        title: c => 'Night of ' + c[0].label,
+        label: c => { const s = sleepRows[c.dataIndex]; return [` ${fmtClock(c.raw[0] + 18)} → ${fmtClock(c.raw[1] + 18)}`, ` ${fmtH(s.minutes)} asleep`, ` ${s.wakeups} brief phone checks`]; } } } },
+      scales: { ...baseOpts().scales, y: { ...baseOpts().scales.y, reverse: true, beginAtZero: false,
+        suggestedMin: 3, suggestedMax: 17, ticks: { color: css('--text-muted'), stepSize: 2, callback: v => fmtClock(v + 18) } } } }) });
+
+  // ---- steps ----
+  draw('stepsChart', { type: 'bar',
+    data: { labels: days.map(short), datasets: [{ data: days.map(d => stepDay[d] || 0), ...barStyle(css('--series-3')) }] },
+    options: baseOpts({ plugins: { ...baseOpts().plugins, tooltip: { ...baseOpts().plugins.tooltip, callbacks: { label: c => ` ${c.raw.toLocaleString()} steps` } } } }) });
+
+  // ---- unlocks ----
+  draw('unlockChart', { type: 'bar',
+    data: { labels: days.map(short), datasets: [{ data: days.map(d => unlockDay[d] || 0), ...barStyle(css('--series-6')) }] },
+    options: baseOpts({ plugins: { ...baseOpts().plugins, tooltip: { ...baseOpts().plugins.tooltip, callbacks: { label: c => ` ${c.raw} unlocks` } } } }) });
+
+  // ---- notifications ----
+  const notif = {}; const notifDays = Math.max(1, new Set(apps.filter(a => a.notifications > 0).map(a => a.day)).size);
+  apps.forEach(a => { if (a.notifications) { const p = notif[a.app_id] ??= { name: a.app_name || a.app_id, n: 0 }; p.n += a.notifications; } });
+  const topN = Object.values(notif).sort((a, b) => b.n - a.n).slice(0, 8);
+  draw('notifChart', { type: 'bar',
+    data: { labels: topN.map(t => t.name), datasets: [{ data: topN.map(t => +(t.n / notifDays).toFixed(1)), ...barStyle(css('--series-5')) }] },
+    options: baseOpts({ indexAxis: 'y', interaction: { mode: 'nearest', axis: 'y', intersect: false },
+      plugins: { ...baseOpts().plugins, tooltip: { ...baseOpts().plugins.tooltip, callbacks: { label: c => ` ${c.raw} per day` } } },
+      scales: { x: { ...baseOpts().scales.y }, y: { grid: { display: false }, ticks: { color: css('--text-secondary') }, border: { display: false } } } }) });
+
+  // ---- table ----
+  const sleepByWake = {}; sleepRows.forEach(s => sleepByWake[ymd(new Date(s.end_at))] = s);
+  $('#table').innerHTML = `<tr><th>Day</th>${devices.map(d => `<th>${esc(d)}</th>`).join('')}<th>Unlocks</th><th>Steps</th><th>Sleep before</th></tr>` +
+    days.slice().reverse().map(d => `<tr><td>${short(d)} ${DOW[dowOf(d)]}</td>${devices.map(v => `<td>${fmtH(screen[v]?.[d] || 0)}</td>`).join('')}<td>${unlockDay[d] ?? '—'}</td><td>${stepDay[d]?.toLocaleString() ?? '—'}</td><td>${sleepByWake[d] ? fmtH(sleepByWake[d].minutes) : '—'}</td></tr>`).join('');
+
+  // ---- insights ----
+  $('#insights').innerHTML = insights({ apps, devices, screen, unlockDay, stepDay, sleepRows, avgDays, isPhone, heat }).map(t => `<li>${t}</li>`).join('')
+    || '<li>Not enough data yet — check back after a few days of tracking.</li>';
+}
+
+function insights({ apps, devices, screen, unlockDay, stepDay, sleepRows, avgDays, isPhone, heat }) {
+  const out = [];
+  const phones = devices.filter(isPhone), pcs = devices.filter(d => !isPhone(d));
+  const totalScreen = d => sum(devices.map(v => screen[v]?.[d] || 0));
+  const phoneScreen = d => sum(phones.map(v => screen[v]?.[d] || 0));
+  const phoneAppMin = (day, hours) => sum(apps.filter(a => phones.includes(a.device) && a.day === day && hours.includes(a.hour)).map(a => a.ms / 6e4));
+  const addDay = (day, n) => { const d = new Date(day + 'T12:00'); d.setDate(d.getDate() + n); return ymd(d); };
+
+  // 1. weekday vs weekend
+  const wk = avgDays.filter(d => dowOf(d) < 5).map(totalScreen), we = avgDays.filter(d => dowOf(d) >= 5).map(totalScreen);
+  if (wk.length >= 2 && we.length >= 1) {
+    const diff = avg(we) - avg(wk);
+    out.push(`On <b>weekends</b> you spend <b>${fmtH(avg(we))}</b> a day on screens vs <b>${fmtH(avg(wk))}</b> on weekdays — ${fmtH(Math.abs(diff))} ${diff >= 0 ? 'more' : 'less'}.`);
+  }
+  // 2. peak hour
+  const hourTot = Array(24).fill(0); heat.forEach(r => r.forEach((v, h) => hourTot[h] += v));
+  const peak = hourTot.indexOf(Math.max(...hourTot));
+  if (hourTot[peak] > 0) out.push(`Your busiest screen hour is <b>${String(peak).padStart(2,'0')}:00–${String(peak+1).padStart(2,'0')}:00</b>.`);
+  // 3. phone vs PC share
+  if (phones.length && pcs.length) {
+    const p = sum(avgDays.map(phoneScreen)), all = sum(avgDays.map(totalScreen));
+    if (all > 0) out.push(`<b>${Math.round(p / all * 100)}%</b> of your screen time is on the phone, ${Math.round(100 - p / all * 100)}% on the computer.`);
+  }
+  // 4. favourite app by time of day
+  const parts = [['morning', [5,6,7,8,9,10,11]], ['afternoon', [12,13,14,15,16]], ['evening', [17,18,19,20,21]], ['late night', [22,23,0,1,2,3,4]]];
+  const favs = parts.map(([name, hrs]) => {
+    const t = {}; apps.filter(a => hrs.includes(a.hour)).forEach(a => t[a.app_name || a.app_id] = (t[a.app_name || a.app_id] || 0) + a.ms);
+    const best = Object.entries(t).sort((a, b) => b[1] - a[1])[0];
+    return best && best[1] > 0 ? `${name}: <b>${esc(best[0])}</b>` : null;
+  }).filter(Boolean);
+  if (favs.length) out.push(`Top app by time of day — ${favs.join(' · ')}.`);
+  // 5. late-night phone use vs sleep
+  if (sleepRows.length >= 5) {
+    const xs = [], ys = [];
+    sleepRows.forEach(s => { xs.push(phoneAppMin(s.night, [22, 23]) + phoneAppMin(addDay(s.night, 1), [0, 1, 2])); ys.push(s.minutes); });
+    const r = pearson(xs, ys), med = [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)];
+    const hi = ys.filter((_, i) => xs[i] > med), lo = ys.filter((_, i) => xs[i] <= med);
+    if (hi.length && lo.length) {
+      const d = avg(lo) - avg(hi);
+      out.push(`On nights with more phone use after 22:00, you slept <b>${fmtH(Math.abs(d))} ${d >= 0 ? 'less' : 'more'}</b> on average (${fmtH(avg(hi))} vs ${fmtH(avg(lo))}). <span class="note">correlation r = ${r.toFixed(2)}, ${sleepRows.length} nights</span>`);
+    }
+    // 6. sleep vs next-day screen time
+    const xs2 = [], ys2 = [];
+    sleepRows.forEach(s => { const d = addDay(s.night, 1); if (avgDays.includes(d)) { xs2.push(s.minutes); ys2.push(totalScreen(d)); } });
+    const r2 = pearson(xs2, ys2);
+    if (!isNaN(r2) && Math.abs(r2) >= 0.3) out.push(`After ${r2 < 0 ? 'shorter' : 'longer'} nights you tend to spend <b>more time on screens</b> the next day. <span class="note">r = ${r2.toFixed(2)}</span>`);
+    // 7. bedtime consistency
+    const beds = sleepRows.map(s => { const d = new Date(s.start_at); let h = d.getHours() + d.getMinutes() / 60; return h < 12 ? h + 24 : h; });
+    const sd = Math.sqrt(avg(beds.map(b => (b - avg(beds)) ** 2)));
+    out.push(`Your bedtime varies by about <b>±${fmtH(sd * 60)}</b> night to night${sd > 1 ? ' — a fairly irregular schedule' : sd < 0.5 ? ' — very consistent' : ''}. Average phone checks during the night: <b>${avg(sleepRows.map(s => s.wakeups)).toFixed(1)}</b>.`);
+  }
+  // 8. steps vs screen time
+  const sDays = avgDays.filter(d => stepDay[d] !== undefined);
+  if (sDays.length >= 5) {
+    const xs = sDays.map(d => stepDay[d]), ys = sDays.map(totalScreen);
+    const med = [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)];
+    const act = ys.filter((_, i) => xs[i] > med), lazy = ys.filter((_, i) => xs[i] <= med);
+    if (act.length && lazy.length) out.push(`On your more active days (over ${med.toLocaleString()} steps) you spent <b>${fmtH(avg(act))}</b> on screens vs <b>${fmtH(avg(lazy))}</b> on less active days. <span class="note">r = ${pearson(xs, ys).toFixed(2)}</span>`);
+    const bestDow = Array(7).fill(0).map((_, i) => avg(sDays.filter(d => dowOf(d) === i).map(d => stepDay[d])));
+    const bi = bestDow.indexOf(Math.max(...bestDow.filter(v => !isNaN(v))));
+    if (bi >= 0) out.push(`You walk the most on <b>${['Mondays','Tuesdays','Wednesdays','Thursdays','Fridays','Saturdays','Sundays'][bi]}</b> (~${Math.round(bestDow[bi]).toLocaleString()} steps).`);
+  }
+  // 9. unlock intensity
+  const uDays = avgDays.filter(d => unlockDay[d] !== undefined);
+  if (uDays.length >= 2) {
+    const u = avg(uDays.map(d => unlockDay[d]));
+    const awake = 16 * 60;
+    out.push(`You unlock your phone about <b>${Math.round(u)}</b> times a day — roughly once every <b>${Math.max(1, Math.round(awake / u))} minutes</b> while awake.`);
+  }
+  // 10. most opened app
+  const opens = {}; apps.filter(a => phones.includes(a.device)).forEach(a => opens[a.app_name || a.app_id] = (opens[a.app_name || a.app_id] || 0) + a.launches);
+  const mo = Object.entries(opens).sort((a, b) => b[1] - a[1])[0];
+  const od = new Set(apps.filter(a => phones.includes(a.device)).map(a => a.day)).size;
+  if (mo && od) out.push(`The app you open most often is <b>${esc(mo[0])}</b> — about <b>${Math.round(mo[1] / od)}</b> times a day.`);
+  return out;
+}
+
+function esc(s) { return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+
+// heatmap tooltip
+const tip = $('#tip');
+document.addEventListener('mousemove', e => {
+  const t = e.target.closest?.('[data-tip]');
+  if (!t) { tip.style.display = 'none'; return; }
+  tip.textContent = t.dataset.tip; tip.style.display = 'block';
+  tip.style.left = Math.min(e.clientX + 12, innerWidth - tip.offsetWidth - 8) + 'px'; tip.style.top = (e.clientY + 14) + 'px';
+});
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => DATA && render());
+load();
+</script>
+</body>
+</html>
