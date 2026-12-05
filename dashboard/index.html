@@ -13,6 +13,7 @@
     --grid: #ecebe7;
     --series-1: #2a78d6; --series-2: #eb6834; --series-3: #1baf7a; --series-4: #eda100;
     --series-5: #e87ba4; --series-6: #008300; --series-7: #6250d6; --series-8: #e34948;
+    --cat-other: #b5b4ae;
     --seq-0: #f1f6fd; --seq-1: #cde2fb; --seq-2: #9ec5f4; --seq-3: #6da7ec; --seq-4: #3987e5;
     --seq-5: #256abf; --seq-6: #184f95; --seq-7: #0d366b;
   }
@@ -24,6 +25,7 @@
       --grid: #262624;
       --series-1: #3987e5; --series-2: #d95926; --series-3: #199e70; --series-4: #c98500;
       --series-5: #d55181; --series-6: #0ca30c; --series-7: #9085e9; --series-8: #e66767;
+      --cat-other: #5f5e5a;
       --seq-0: #1f2530; --seq-1: #0d366b; --seq-2: #104281; --seq-3: #184f95; --seq-4: #256abf;
       --seq-5: #3987e5; --seq-6: #6da7ec; --seq-7: #b7d3f6;
     }
@@ -81,6 +83,14 @@
   dialog label { display: block; margin: 10px 0 4px; font-size: 12px; color: var(--text-secondary); }
   dialog input { width: 100%; }
   dialog .row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 16px; }
+  .card-head { display: flex; align-items: flex-start; gap: 12px; }
+  .card-head > div { margin-right: auto; }
+  .legend b { color: var(--text-primary); font-weight: 600; margin-left: 4px; font-variant-numeric: tabular-nums; }
+  #catDialog { width: min(640px, 94vw); }
+  #catTable td, #catTable th { padding: 5px 6px; }
+  #catTable td:nth-child(2) { color: var(--text-muted); font-size: 12px; text-align: left; }
+  #catTable select { padding: 3px 6px; }
+  #catTable .auto { color: var(--text-muted); }
 </style>
 </head>
 <body>
@@ -113,9 +123,22 @@
       </section>
       <section class="card">
         <h2>Top apps</h2>
-        <p class="desc">Average minutes per day. Hover for opens and notifications.</p>
+        <p class="desc">Average minutes per day, colored by category. Hover for opens and notifications.</p>
         <div class="tabs" id="appTabs"></div>
+        <div class="legend" id="appsLegend"></div>
         <div class="chart"><canvas id="appsChart"></canvas></div>
+      </section>
+      <section class="card wide">
+        <div class="card-head">
+          <div>
+            <h2>Time by category</h2>
+            <p class="desc">Hours per day in each kind of app. The numbers are averages per day.</p>
+          </div>
+          <button id="editCats">Edit categories</button>
+        </div>
+        <div class="tabs" id="catTabs"></div>
+        <div class="legend" id="catLegend"></div>
+        <div class="chart"><canvas id="catChart"></canvas></div>
       </section>
       <section class="card wide">
         <h2>When you use your screens</h2>
@@ -168,6 +191,15 @@
   </form>
 </dialog>
 
+<dialog id="catDialog">
+  <form method="dialog">
+    <h2 style="margin:0 0 4px;font-size:17px">App categories</h2>
+    <p class="desc" style="color:var(--text-secondary);margin:0 0 10px">Guessed from each app's name. Fix any that are wrong. Your choices are saved in this browser.</p>
+    <div style="max-height:60vh;overflow:auto"><table id="catTable"></table></div>
+    <div class="row"><button value="ok">Done</button></div>
+  </form>
+</dialog>
+
 <script>
 const $ = s => document.querySelector(s);
 const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
@@ -190,6 +222,57 @@ $('#settings').addEventListener('close', () => {
 $('#settingsBtn').onclick = openSettings;
 $('#reload').onclick = load;
 $('#range').onchange = load;
+
+// ---------- categories ----------
+// Fixed order = fixed color (series-1…7); "Other" is neutral gray.
+const CATS = ['Social', 'Video', 'Messaging', 'Games', 'Browsing', 'Productivity', 'Music & audio', 'Other'];
+const catColor = c => c === 'Other' ? css('--cat-other') : css(`--series-${CATS.indexOf(c) + 1}`);
+// Tested in order against "<app id> <app name>" (lower case); the first match wins,
+// so more specific rules (YouTube Music, Messenger) come before broader ones.
+const CAT_RULES = [
+  ['Music & audio', /youtube\.music|youtube music|spotify|soundcloud|deezer|tidal|pandora|audible|podcast|castbox|shazam|\bmusic(?!ally)/],
+  ['Messaging', /whatsapp|facebook\.orca|messenger|telegram|signal|viber|discord|skype|wechat|kakao|\bline\b|messaging|\bmessages\b|\.mms\b|dialer|\bphone\b|contacts/],
+  ['Social', /instagram|facebook|tiktok|musically|ss\.android\.ugc|snapchat|twitter|\bx\.android|reddit|pinterest|linkedin|tumblr|threads|bereal|mastodon|bluesky|9gag|quora/],
+  ['Video', /youtube|netflix|disney|primevideo|amazon\.avod|hbo|twitch|\bvlc\b|videolan|mxtech|mx player|plex|crunchyroll|hulu|mpc-hc|potplayer|video/],
+  ['Games', /\bgames?\b|\.game|supercell|\.king\.|roblox|mojang|minecraft|mihoyo|hoyoverse|genshin|epicgames|\bsteam|riot|valorant|league of legends|fortnite|playrix|rovio|zynga|chess|pubg|tencent\.ig|activision|com\.ea\.|gameloft|battle\.net|ubisoft/],
+  ['Browsing', /chrome|firefox|mozilla|msedge|microsoft\.emmx|\bopera\b|brave|vivaldi|sbrowser|duckduckgo|browser|safari/],
+  ['Productivity', /google\.android\.gm\b|gmail|outlook|android\.apps\.docs|\bdocs\b|sheets|slides|\bdrive\b|office|\bword\b|winword|excel|powerpnt|powerpoint|onenote|notion|obsidian|evernote|calendar|\bkeep\b|todoist|trello|teams|slack|zoom|webex|\bcode\b|devenv|visual studio|intellij|idea64|pycharm|webstorm|rider|clion|studio64|android studio|terminal|powershell|\bcmd\b|sublime|notepad|\bvim\b|github|figma|acrobat|\bpdf\b|calculator|translate|chatgpt|claude|copilot/],
+];
+let catOverrides = JSON.parse(localStorage.getItem('lt-cats') || '{}');
+const autoCat = {};
+function guessCategory(id, name) {
+  const k = id + '\n' + (name || '');
+  if (autoCat[k]) return autoCat[k];
+  const s = `${id} ${name || ''}`.toLowerCase();
+  return autoCat[k] = (CAT_RULES.find(([, re]) => re.test(s)) || ['Other'])[0];
+}
+const catOf = a => catOverrides[a.app_id] || guessCategory(a.app_id, a.app_name);
+
+function openCatDialog() {
+  const per = {};
+  DATA.apps.forEach(a => {
+    const p = per[a.app_id] ??= { id: a.app_id, name: a.app_name || a.app_id, devices: new Set(), ms: 0 };
+    p.ms += a.ms; p.devices.add(a.device);
+  });
+  const nDays = Math.max(1, DATA.days.length);
+  const list = Object.values(per).sort((a, b) => b.ms - a.ms);
+  $('#catTable').innerHTML = `<tr><th>App</th><th>Device</th><th>Per day</th><th>Category</th></tr>` + list.map(p => {
+    const auto = guessCategory(p.id, p.name), cur = catOverrides[p.id] || '';
+    return `<tr><td title="${esc(p.id)}">${esc(p.name)}</td><td>${esc([...p.devices].join(', '))}</td><td>${fmtH(p.ms / 6e4 / nDays)}</td>
+      <td><select data-id="${esc(p.id)}" class="${cur ? '' : 'auto'}" aria-label="Category for ${esc(p.name)}">
+        <option value="">Automatic (${auto})</option>${CATS.map(c => `<option${c === cur ? ' selected' : ''}>${c}</option>`).join('')}
+      </select></td></tr>`;
+  }).join('');
+  $('#catDialog').showModal();
+}
+$('#catTable').addEventListener('change', e => {
+  const id = e.target.dataset.id; if (id === undefined) return;
+  if (e.target.value) catOverrides[id] = e.target.value; else delete catOverrides[id];
+  e.target.className = e.target.value ? '' : 'auto';
+  localStorage.setItem('lt-cats', JSON.stringify(catOverrides));
+});
+$('#catDialog').addEventListener('close', () => DATA && render());
+$('#editCats').onclick = openCatDialog;
 
 // ---------- data ----------
 async function fetchAll(table, filter) {
@@ -310,7 +393,20 @@ function draw(id, config) {
 const barStyle = color => ({ backgroundColor: color, borderRadius: 4, borderSkipped: 'start', maxBarThickness: 28, borderColor: css('--surface-1'), borderWidth: 0 });
 
 // ---------- render ----------
-let appDevice = null, heatDevice = 'all';
+let appDevice = null, heatDevice = 'all', catDevice = 'all';
+
+/** { day: { category: minutes } } */
+function categoryByDay(apps) {
+  const m = {};
+  apps.forEach(a => { const d = m[a.day] ??= {}; const c = catOf(a); d[c] = (d[c] || 0) + a.ms / 6e4; });
+  return m;
+}
+/** Average minutes per day for each category, over the given days that have any app data. */
+function categoryAverages(apps, overDays) {
+  const byDay = categoryByDay(apps), used = overDays.filter(d => byDay[d]), out = {};
+  CATS.forEach(c => out[c] = used.length ? sum(used.map(d => byDay[d][c] || 0)) / used.length : 0);
+  return out;
+}
 function render() {
   const { apps, sessions, unlocks, steps, sleep, days } = DATA;
   const devices = [...new Set([...apps.map(a => a.device), ...sessions.map(s => s.device)])].sort();
@@ -334,6 +430,12 @@ function render() {
   for (const d of devices) {
     const vals = avgDays.map(x => screen[d]?.[x] || 0).filter((v, i) => screen[d]?.[avgDays[i]] !== undefined);
     tiles.push({ label: `Avg screen time · ${d}`, value: fmtH(avg(vals)), sub: `today ${fmtH(screen[d]?.[today] || 0)}`, color: devColor(d) });
+  }
+  const allCatAvg = categoryAverages(apps, avgDays);
+  const bigCat = CATS.filter(c => c !== 'Other').sort((a, b) => allCatAvg[b] - allCatAvg[a])[0];
+  if (allCatAvg[bigCat] > 0) {
+    const share = allCatAvg[bigCat] / Math.max(1, sum(CATS.map(c => allCatAvg[c])));
+    tiles.push({ label: `Avg ${bigCat.toLowerCase()} / day`, value: fmtH(allCatAvg[bigCat]), sub: `your top category · ${Math.round(share * 100)}% of app time`, color: catColor(bigCat) });
   }
   const uD = daysWithData(unlockDay);
   if (uD.length) tiles.push({ label: 'Avg unlocks / day', value: Math.round(avg(uD.map(d => unlockDay[d]))), sub: `today ${unlockDay[today] || 0}` });
@@ -359,17 +461,41 @@ function render() {
   const nDays = Math.max(1, new Set(apps.filter(a => a.device === appDevice).map(a => a.day)).size);
   const per = {};
   apps.filter(a => a.device === appDevice).forEach(a => {
-    const p = per[a.app_id] ??= { name: a.app_name || a.app_id, ms: 0, launches: 0, notif: 0 };
+    const p = per[a.app_id] ??= { name: a.app_name || a.app_id, cat: catOf(a), ms: 0, launches: 0, notif: 0 };
     p.ms += a.ms; p.launches += a.launches; p.notif += a.notifications;
   });
   const top = Object.values(per).sort((a, b) => b.ms - a.ms).slice(0, 10);
+  const topCats = CATS.filter(c => top.some(t => t.cat === c));
+  $('#appsLegend').innerHTML = topCats.map(c => `<span style="--c:${catColor(c)}">${c}</span>`).join('');
   draw('appsChart', { type: 'bar',
-    data: { labels: top.map(t => t.name), datasets: [{ data: top.map(t => +(t.ms / 6e4 / nDays).toFixed(1)), ...barStyle(devColor(appDevice)) }] },
+    data: { labels: top.map(t => t.name), datasets: [{ data: top.map(t => +(t.ms / 6e4 / nDays).toFixed(1)), ...barStyle(css('--series-1')), backgroundColor: top.map(t => catColor(t.cat)) }] },
     options: baseOpts({ indexAxis: 'y', interaction: { mode: 'nearest', axis: 'y', intersect: false },
       plugins: { ...baseOpts().plugins, tooltip: { ...baseOpts().plugins.tooltip, callbacks: {
-        label: c => { const t = top[c.dataIndex]; return [` ${fmtH(c.raw)} per day`, ` opened ${(t.launches / nDays).toFixed(1)}× / day`, ...(t.notif ? [` ${(t.notif / nDays).toFixed(1)} notifications / day`] : [])]; } } } },
+        label: c => { const t = top[c.dataIndex]; return [` ${fmtH(c.raw)} per day · ${t.cat}`, ` opened ${(t.launches / nDays).toFixed(1)}× / day`, ...(t.notif ? [` ${(t.notif / nDays).toFixed(1)} notifications / day`] : [])]; } } } },
       scales: { x: { ...baseOpts().scales.y, ticks: { color: css('--text-muted'), callback: v => v + 'm' } },
                 y: { grid: { display: false }, ticks: { color: css('--text-secondary') }, border: { display: false } } } }) });
+
+  // ---- time by category ----
+  if (catDevice !== 'all' && !devices.includes(catDevice)) catDevice = 'all';
+  $('#catTabs').innerHTML = ['all', ...devices].map(d => `<button class="${d === catDevice ? 'on' : ''}" data-d="${esc(d)}">${d === 'all' ? 'All devices' : esc(d)}</button>`).join('');
+  $('#catTabs').onclick = e => { if (e.target.dataset.d) { catDevice = e.target.dataset.d; render(); } };
+  const catApps = apps.filter(a => catDevice === 'all' || a.device === catDevice);
+  const catDay = categoryByDay(catApps);
+  const catAvg = categoryAverages(catApps, avgDays);
+  const shownCats = CATS.filter(c => catAvg[c] > 0);
+  $('#catLegend').innerHTML = shownCats.map(c => `<span style="--c:${catColor(c)}">${c}<b>${fmtH(catAvg[c])}</b></span>`).join('');
+  draw('catChart', { type: 'bar',
+    data: { labels: days.map(short), datasets: shownCats.map(c => ({ label: c,
+      data: days.map(d => +((catDay[d]?.[c] || 0) / 60).toFixed(2)),
+      backgroundColor: catColor(c), borderColor: css('--surface-1'), borderWidth: { top: 2, bottom: 0, left: 0, right: 0 },
+      borderSkipped: false, maxBarThickness: 28 })) },
+    options: baseOpts({
+      plugins: { ...baseOpts().plugins, tooltip: { ...baseOpts().plugins.tooltip, itemSort: (a, b) => b.datasetIndex - a.datasetIndex,
+        filter: c => c.raw > 0,
+        callbacks: { label: c => ` ${c.dataset.label}: ${fmtH(c.raw * 60)}`,
+                     footer: c => `Total ${fmtH(sum(c.map(x => x.raw)) * 60)}` } } },
+      scales: { x: { ...baseOpts().scales.x, stacked: true },
+                y: { ...baseOpts().scales.y, stacked: true, ticks: { color: css('--text-muted'), callback: v => v + 'h' } } } }) });
 
   // ---- heatmap ----
   if (heatDevice !== 'all' && !devices.includes(heatDevice)) heatDevice = 'all';
@@ -460,6 +586,19 @@ function insights({ apps, devices, screen, unlockDay, stepDay, sleepRows, avgDay
     return best && best[1] > 0 ? `${name}: <b>${esc(best[0])}</b>` : null;
   }).filter(Boolean);
   if (favs.length) out.push(`Top app by time of day — ${favs.join(' · ')}.`);
+  // 4b. what phone time goes to, and what keeps you up late
+  const phoneApps = apps.filter(a => phones.includes(a.device));
+  const pAvg = categoryAverages(phoneApps, avgDays), pTot = sum(CATS.map(c => pAvg[c]));
+  const pTop = CATS.filter(c => c !== 'Other' && pAvg[c] > 0).sort((a, b) => pAvg[b] - pAvg[a]);
+  if (pTot > 0 && pTop.length) {
+    const pct = c => Math.round(pAvg[c] / pTot * 100);
+    out.push(`<b>${pct(pTop[0])}%</b> of your phone app time goes to <b>${pTop[0].toLowerCase()}</b> (${fmtH(pAvg[pTop[0]])} a day)` +
+      (pTop[1] ? `, then ${pTop[1].toLowerCase()} (${pct(pTop[1])}%).` : '.'));
+  }
+  const late = {}; apps.filter(a => a.hour >= 22 || a.hour < 3).forEach(a => { const c = catOf(a); late[c] = (late[c] || 0) + a.ms; });
+  const lateTot = sum(Object.values(late)), lateTop = Object.entries(late).filter(([c]) => c !== 'Other').sort((a, b) => b[1] - a[1])[0];
+  if (lateTop && lateTot > 0 && lateTop[1] / lateTot >= 0.3)
+    out.push(`Late at night (22:00–03:00) your screen time is mostly <b>${lateTop[0].toLowerCase()}</b> — ${Math.round(lateTop[1] / lateTot * 100)}% of it.`);
   // 5. late-night phone use vs sleep
   if (sleepRows.length >= 5) {
     const xs = [], ys = [];

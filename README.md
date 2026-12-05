@@ -64,6 +64,9 @@ Open `dashboard/index.html` in a browser → **Settings** → enter the 3 values
   It's an estimate: lying awake without the phone counts as sleep.
 - **Steps**: the phone's hardware step counter, sampled every ~15 min.
 - **PC time**: foreground app while you're active, plus continuous active sessions.
+- **Categories** (Social, Video, Messaging, Games, Browsing, Productivity, Music & audio,
+  Other): guessed on the dashboard from each app's name. Fix wrong ones with
+  **Time by category → Edit categories**; your choices are saved in that browser.
 
 ## Rebuilding the app
 ```
