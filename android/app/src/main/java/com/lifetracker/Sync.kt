@@ -22,6 +22,7 @@ class Prefs(ctx: Context) {
         get() = sp.getString("device", null) ?: "phone-${Build.MODEL}"
         set(v) = sp.edit().putString("device", v.trim()).apply()
     var lastSync: Long get() = sp.getLong("lastSync", 0); set(v) = sp.edit().putLong("lastSync", v).apply()
+    var lastStepSync: Long get() = sp.getLong("lastStepSync", 0); set(v) = sp.edit().putLong("lastStepSync", v).apply()
     var lastStatus: String get() = sp.getString("status", "Never synced")!!; set(v) = sp.edit().putString("status", v).apply()
     val configured get() = url.startsWith("https://") && apiKey.isNotEmpty() && syncKey.isNotEmpty()
 }
@@ -47,7 +48,6 @@ object Sync {
 
     /** Called by the background job every ~15 min. Returns false if the upload failed and should be retried. */
     fun periodic(ctx: Context): Boolean {
-        StepTracker.recordSample(ctx)
         val p = Prefs(ctx)
         if (System.currentTimeMillis() - p.lastSync < MIN_INTERVAL) return true
         return runCatching { !upload(ctx).startsWith("Error") }.getOrDefault(false)
@@ -55,12 +55,14 @@ object Sync {
 
     /** Oldest history Android reliably keeps for usage events. */
     private const val MAX_DAYS_BACK = 8
+    /** Health Connect lets an app read 30 days from before it was given access. */
+    private const val MAX_STEP_DAYS_BACK = 29
 
-    /** Days to (re)send: from the day before the last successful sync, at least 2, at most [MAX_DAYS_BACK]. */
-    private fun daysToSend(lastSync: Long, now: Long): Int {
-        if (lastSync <= 0) return MAX_DAYS_BACK
+    /** Days to (re)send: from the day before the last successful sync, at least 2, at most [max]. */
+    private fun daysToSend(lastSync: Long, now: Long, max: Int = MAX_DAYS_BACK): Int {
+        if (lastSync <= 0) return max
         val days = Math.round((TimeUtil.midnight(0, now) - TimeUtil.midnight(0, lastSync)) / 86_400_000.0).toInt() + 1
-        return days.coerceIn(2, MAX_DAYS_BACK)
+        return days.coerceIn(2, max)
     }
 
     /** Collects recent data and upserts it to Supabase. Returns a status line. */
@@ -93,8 +95,12 @@ object Sync {
             res.unlocks.filter { it.key.day >= firstDay }.forEach { (k, v) ->
                 unlocks.put(JSONObject().put("device", dev).put("day", k.day).put("hour", k.hour).put("count", v))
             }
+            // Steps keep their own catch-up point: Health Connect keeps history, but may only be
+            // readable while the app is open, so a background sync can't always fetch them.
+            val stepDays = daysToSend(p.lastStepSync, now, MAX_STEP_DAYS_BACK)
+            val stepHours = HealthSteps.hourly(ctx, TimeUtil.midnight(stepDays, now), now)
             val steps = JSONArray()
-            StepTracker.hourly(ctx).filter { it.key.day >= firstDay }.forEach { (k, v) ->
+            stepHours?.forEach { (k, v) ->
                 steps.put(JSONObject().put("device", dev).put("day", k.day).put("hour", k.hour).put("steps", v))
             }
             val sleep = JSONArray()
@@ -111,7 +117,13 @@ object Sync {
             upsert(p, "sleep", "device,night", sleep)
 
             p.lastSync = now
-            "OK · ${apps.length()} app rows, ${sessions.length()} sessions, ${sleep.length()} nights"
+            if (stepHours != null) p.lastStepSync = now
+            val stepNote = when {
+                stepHours != null -> "${steps.length()} step hours"
+                HealthSteps.state(ctx) == HealthSteps.State.READY -> "steps on next app open"
+                else -> "steps not set up"
+            }
+            "OK · ${apps.length()} app rows, ${sessions.length()} sessions, ${sleep.length()} nights, $stepNote"
                 .also { p.lastStatus = "${TimeUtil.iso(now).substring(0, 16).replace('T', ' ')}  $it" }
         } catch (e: Exception) {
             "Error: ${e.message}".also { p.lastStatus = it }

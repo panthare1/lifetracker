@@ -1,6 +1,5 @@
 package com.lifetracker
 
-import android.Manifest
 import android.app.Activity
 import android.app.AppOpsManager
 import android.content.Context
@@ -79,7 +78,6 @@ class MainActivity : Activity() {
             prefs.syncKey = sync.text.toString(); prefs.device = dev.text.toString()
             status.text = "Syncing…"
             Thread {
-                StepTracker.recordSample(this)
                 val r = Sync.upload(this)
                 runOnUiThread { status.text = r }
             }.start()
@@ -92,6 +90,7 @@ class MainActivity : Activity() {
         super.onResume()
         renderPermissions()
         refreshSummary()
+        syncStepsIfDue()
     }
 
     private fun renderPermissions() {
@@ -100,23 +99,51 @@ class MainActivity : Activity() {
         permBox.addView(permRow("Usage access (screen time & apps)", usage) {
             startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
         })
-        if (StepTracker.hasSensor(this)) {
-            permBox.addView(permRow("Physical activity (steps)", StepTracker.hasPermission(this)) {
-                requestPermissions(arrayOf(Manifest.permission.ACTIVITY_RECOGNITION), 1)
-            })
-        } else {
-            permBox.addView(text("This phone has no step counter sensor.", 14f))
-        }
+        // Health Connect calls are blocking IPC: check off the UI thread, then draw the row.
+        val stepsRow = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        permBox.addView(stepsRow)
+        Thread {
+            val st = HealthSteps.state(this)
+            val bg = st == HealthSteps.State.READY && HealthSteps.canReadInBackground(this)
+            runOnUiThread {
+                when (st) {
+                    HealthSteps.State.READY -> {
+                        stepsRow.addView(permRow("Steps (Health Connect)", true) {})
+                        if (!bg) stepsRow.addView(text("Steps sync when you open this app (background reading isn't allowed on this phone).", 13f).apply { alpha = 0.7f })
+                    }
+                    HealthSteps.State.NO_PERMISSION -> stepsRow.addView(permRow("Steps (Health Connect)", false) {
+                        runCatching { startActivityForResult(HealthSteps.permissionIntent(this), REQ_HEALTH) }
+                    })
+                    HealthSteps.State.NEEDS_UPDATE -> stepsRow.addView(permRow("Steps: update Health Connect", false) {
+                        runCatching { startActivity(HealthSteps.installIntent()) }
+                    })
+                    HealthSteps.State.UNAVAILABLE -> stepsRow.addView(text("Steps: Health Connect isn't available on this phone.", 14f))
+                }
+            }
+        }.start()
         permBox.addView(permRow("Run in background (no battery limits)", Permissions.ignoresBatteryOptimization(this)) {
             startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
         })
     }
 
-    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        renderPermissions()
-        Thread { StepTracker.recordSample(this); runOnUiThread { refreshSummary() } }.start()
+    @Deprecated("Plain Activity API; fine for this app")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_HEALTH) prefs.lastStepSync = 0 // fetch the full step history next sync
+        // onResume follows and refreshes everything.
     }
+
+    /** Steps may only be readable while the app is open, so sync them whenever it is. */
+    private fun syncStepsIfDue() {
+        if (!prefs.configured || System.currentTimeMillis() - prefs.lastStepSync < 20 * 60_000L) return
+        Thread {
+            if (HealthSteps.state(this) != HealthSteps.State.READY) return@Thread
+            val r = Sync.upload(this)
+            runOnUiThread { status.text = r }
+        }.start()
+    }
+
+    private companion object { const val REQ_HEALTH = 7 }
 
     private fun refreshSummary() {
         if (!Permissions.hasUsageAccess(this)) { summary.text = "Grant usage access to see today's stats."; return }
@@ -132,14 +159,14 @@ class MainActivity : Activity() {
             }
             val unlocks = res.unlocks.filter { it.key.day == today }.values.sum()
             val notifs = todayApps.values.sumOf { it.notifications }
-            val steps = StepTracker.hourly(this).filter { it.key.day == today }.values.sum()
+            val steps = HealthSteps.hourly(this, TimeUtil.midnight(0, now), now)?.values?.sum()
             val sleep = SleepEstimator.estimate(res.sessions, 1, now).lastOrNull()
             val top = perApp.entries.sortedByDescending { it.value.first }.take(6)
 
             val sb = StringBuilder()
             sb.append("Screen on: ${fmt(screenMs)}\n")
             sb.append("Unlocks: $unlocks   ·   Notifications: $notifs\n")
-            sb.append("Steps: ${if (StepTracker.hasPermission(this)) "$steps" else "—"}\n")
+            sb.append("Steps: ${steps ?: "—"}\n")
             sb.append("Last night's sleep: ${sleep?.let { "${fmt(it.end - it.start)} (${TimeUtil.iso(it.start).substring(11, 16)}–${TimeUtil.iso(it.end).substring(11, 16)}, ${it.wakeups} wake-ups)" } ?: "not enough data yet"}\n\n")
             sb.append("Top apps:\n")
             top.forEach { (pkg, v) -> sb.append("  ${UsageCollector.appName(this, pkg)} — ${fmt(v.first)} · opened ${v.second}×\n") }

@@ -33,11 +33,13 @@ nobody can read or write your data even if they have the other two.
    or with USB debugging: `adb install LifeTracker.apk`.
 2. Open it and tap **Allow** on each permission:
    - *Usage access* (screen time, apps, unlocks, notifications)
-   - *Physical activity* (steps)
+   - *Steps (Health Connect)*: allow "Steps" and, if offered, "Access data in the
+     background". Samsung phones: in **Samsung Health → Settings → Health Connect**,
+     make sure Samsung Health shares its data (it counts your steps)
    - *Run in background* (so syncing isn't killed by battery saver)
 3. Enter URL / key / sync key, tap **Sync now**.
 
-It then samples steps and syncs automatically every ~15–30 min. The first sync uploads
+It then syncs automatically every ~15–30 min. The first sync uploads
 the ~7 days of history Android already keeps. If the phone is offline for a while, the
 next sync catches up on everything since the last successful one (up to ~7 days back);
 a failed sync is retried after 5, 10, 20… minutes.
@@ -62,7 +64,9 @@ Open `dashboard/index.html` in a browser → **Settings** → enter the 3 values
 - **Sleep**: longest screen-off stretch between 19:00 and 15:00 next day (min 3 h).
   Screen-ons under 3 minutes don't end sleep; they count as "wake-ups".
   It's an estimate: lying awake without the phone counts as sleep.
-- **Steps**: the phone's hardware step counter, sampled every ~15 min.
+- **Steps**: read hourly from Health Connect (Samsung Health, Google Fit or a watch write
+  them there; duplicates between phone and watch are removed). Up to 30 days of history
+  on first sync. If the phone doesn't allow background reading, steps sync when you open the app.
 - **PC time**: foreground app while you're active, plus continuous active sessions.
 - **Categories** (Social, Video, Messaging, Games, Browsing, Productivity, Music & audio,
   Other): guessed on the dashboard from each app's name. Fix wrong ones with
