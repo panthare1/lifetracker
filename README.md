@@ -38,7 +38,9 @@ nobody can read or write your data even if they have the other two.
 3. Enter URL / key / sync key, tap **Sync now**.
 
 It then samples steps and syncs automatically every ~15–30 min. The first sync uploads
-the ~7 days of history Android already keeps.
+the ~7 days of history Android already keeps. If the phone is offline for a while, the
+next sync catches up on everything since the last successful one (up to ~7 days back);
+a failed sync is retried after 5, 10, 20… minutes.
 
 ## 3. PC
 1. In `pc-agent/`, copy `config.example.json` to `config.json` and fill in the 3 values.
@@ -47,6 +49,8 @@ the ~7 days of history Android already keeps.
 It starts now and at every login, invisibly. It counts time only while you're
 using the keyboard/mouse (2 min without input = away; video players in
 `idleExemptApps` are exempt). Local data + log: `%LOCALAPPDATA%\LifeTracker`.
+Data that hasn't been uploaded yet (e.g. while offline) is kept locally for up to 60 days.
+After changing `tracker.ps1`, restart the agent (`uninstall.ps1` then `install.ps1`).
 Stop it: `pc-agent\uninstall.ps1`.
 
 ## 4. Dashboard

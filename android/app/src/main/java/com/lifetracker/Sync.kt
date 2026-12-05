@@ -23,30 +23,44 @@ class Prefs(ctx: Context) {
         set(v) = sp.edit().putString("device", v.trim()).apply()
     var lastSync: Long get() = sp.getLong("lastSync", 0); set(v) = sp.edit().putLong("lastSync", v).apply()
     var lastStatus: String get() = sp.getString("status", "Never synced")!!; set(v) = sp.edit().putString("status", v).apply()
-    var historyUploaded: Boolean get() = sp.getBoolean("history", false); set(v) = sp.edit().putBoolean("history", v).apply()
     val configured get() = url.startsWith("https://") && apiKey.isNotEmpty() && syncKey.isNotEmpty()
 }
 
 object Sync {
     private const val JOB_ID = 42
     private const val MIN_INTERVAL = 25 * 60_000L
+    private const val RETRY_BACKOFF = 5 * 60_000L
 
     fun schedule(ctx: Context) {
         val js = ctx.getSystemService(JobScheduler::class.java)
-        if (js.getPendingJob(JOB_ID) != null) return
+        // Re-schedule jobs created by older versions (they had no backoff setting).
+        if (js.getPendingJob(JOB_ID)?.initialBackoffMillis == RETRY_BACKOFF) return
         js.schedule(
             JobInfo.Builder(JOB_ID, ComponentName(ctx, SyncJobService::class.java))
                 .setPeriodic(15 * 60_000L)
                 .setPersisted(true)
+                // A failed upload is retried after 5, 10, 20… min instead of waiting for the next period.
+                .setBackoffCriteria(RETRY_BACKOFF, JobInfo.BACKOFF_POLICY_EXPONENTIAL)
                 .build()
         )
     }
 
-    /** Called by the background job every ~15 min. */
-    fun periodic(ctx: Context) {
+    /** Called by the background job every ~15 min. Returns false if the upload failed and should be retried. */
+    fun periodic(ctx: Context): Boolean {
         StepTracker.recordSample(ctx)
         val p = Prefs(ctx)
-        if (System.currentTimeMillis() - p.lastSync >= MIN_INTERVAL) runCatching { upload(ctx) }
+        if (System.currentTimeMillis() - p.lastSync < MIN_INTERVAL) return true
+        return runCatching { !upload(ctx).startsWith("Error") }.getOrDefault(false)
+    }
+
+    /** Oldest history Android reliably keeps for usage events. */
+    private const val MAX_DAYS_BACK = 8
+
+    /** Days to (re)send: from the day before the last successful sync, at least 2, at most [MAX_DAYS_BACK]. */
+    private fun daysToSend(lastSync: Long, now: Long): Int {
+        if (lastSync <= 0) return MAX_DAYS_BACK
+        val days = Math.round((TimeUtil.midnight(0, now) - TimeUtil.midnight(0, lastSync)) / 86_400_000.0).toInt() + 1
+        return days.coerceIn(2, MAX_DAYS_BACK)
     }
 
     /** Collects recent data and upserts it to Supabase. Returns a status line. */
@@ -57,8 +71,9 @@ object Sync {
         if (!Permissions.hasUsageAccess(ctx)) return "Usage access not granted".also { p.lastStatus = it }
         return try {
             val now = System.currentTimeMillis()
-            // First upload sends all history Android still keeps (~1 week); later only recent days.
-            val daysBack = if (p.historyUploaded) 2 else 8
+            // Everything since the last successful sync (all Android keeps, ~1 week, the first time).
+            // Re-sending days is harmless: rows are upserted.
+            val daysBack = daysToSend(p.lastSync, now)
             val res = UsageCollector.collect(ctx, TimeUtil.midnight(daysBack + 1, now), now)
             val firstDay = TimeUtil.day(TimeUtil.midnight(daysBack, now))
             val dev = p.device
@@ -96,7 +111,6 @@ object Sync {
             upsert(p, "sleep", "device,night", sleep)
 
             p.lastSync = now
-            p.historyUploaded = true
             "OK · ${apps.length()} app rows, ${sessions.length()} sessions, ${sleep.length()} nights"
                 .also { p.lastStatus = "${TimeUtil.iso(now).substring(0, 16).replace('T', ' ')}  $it" }
         } catch (e: Exception) {

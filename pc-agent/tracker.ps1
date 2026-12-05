@@ -44,7 +44,8 @@ $TickSec      = 5
 $IdleLimitMs  = [int](Get-Setting 'idleSeconds' 120) * 1000   # no input this long => away
 $IdleExempt   = @(Get-Setting 'idleExemptApps' @('vlc', 'mpc-hc64', 'PotPlayerMini64'))  # video players
 $SyncEveryMin = 15
-$KeepDays     = 10
+$KeepDays     = 10    # keep uploaded days locally this long
+$MaxKeepDays  = 60    # hard limit, even for days never uploaded
 $ExcludedProcs = @('LockApp', 'Idle', 'ShellExperienceHost', 'SearchHost', 'StartMenuExperienceHost')
 
 $DataDir   = Join-Path $env:LOCALAPPDATA 'LifeTracker'
@@ -67,7 +68,7 @@ function Format-Iso([DateTimeOffset]$t) { $t.ToString("yyyy-MM-dd'T'HH:mm:sszzz"
 # sessions: list of @{ start; end }  (ISO strings)
 $apps = @{}
 $sessions = New-Object System.Collections.ArrayList
-$historyUploaded = $false
+$lastSyncDay = $null   # 'yyyy-MM-dd' of the last successful upload
 
 if (Test-Path $StateFile) {
     try {
@@ -80,16 +81,22 @@ if (Test-Path $StateFile) {
             }
         }
         foreach ($x in @($s.sessions)) { if ($x) { [void]$sessions.Add(@{ start = $x.start; end = $x.end }) } }
-        $historyUploaded = [bool]$s.historyUploaded
+        if ($s.lastSyncDay) { $lastSyncDay = [string]$s.lastSyncDay }
     } catch { Write-Log "Could not read state: $_" }
 }
 
 function Save-State {
-    $cutoff = (Get-Date).AddDays(-$KeepDays).ToString('yyyy-MM-dd')
+    # Drop old days, but not ones that may not have been uploaded yet
+    # (anything from the day before the last successful upload onwards).
+    $cutoff = (Get-Date).Date.AddDays(-$KeepDays).ToString('yyyy-MM-dd')
+    $unsynced = if ($lastSyncDay) { ([DateTime]$lastSyncDay).AddDays(-1).ToString('yyyy-MM-dd') } else { '0000-00-00' }
+    if ($unsynced -lt $cutoff) { $cutoff = $unsynced }
+    $hardCutoff = (Get-Date).Date.AddDays(-$MaxKeepDays).ToString('yyyy-MM-dd')
+    if ($cutoff -lt $hardCutoff) { $cutoff = $hardCutoff }
     foreach ($k in @($apps.Keys)) { if ($apps[$k].day -lt $cutoff) { $apps.Remove($k) } }
     $old = @($sessions | Where-Object { $_.start.Substring(0, 10) -lt $cutoff })
     foreach ($o in $old) { $sessions.Remove($o) }
-    $obj = @{ apps = @($apps.Values); sessions = @($sessions); historyUploaded = $historyUploaded }
+    $obj = @{ apps = @($apps.Values); sessions = @($sessions); lastSyncDay = $lastSyncDay }
     $tmp = "$StateFile.tmp"
     [IO.File]::WriteAllText($tmp, (ConvertTo-Json -InputObject $obj -Depth 4), [Text.Encoding]::UTF8)
     Move-Item -Force $tmp $StateFile
@@ -128,8 +135,15 @@ function Send-Rows($table, $onConflict, $rows) {
 
 function Sync-Now {
     if (-not ($cfg -and $cfg.supabaseUrl -and $cfg.supabaseKey -and $cfg.syncKey)) { return }
-    $days = if ($historyUploaded) { 2 } else { $KeepDays }
-    $first = (Get-Date).Date.AddDays(-$days).ToString('yyyy-MM-dd')
+    # Send everything from the day before the last successful upload (so offline
+    # stretches catch up), and at least the last 2 days. Upserts make resending harmless.
+    $today = (Get-Date).Date
+    $first = $today.AddDays(-2).ToString('yyyy-MM-dd')
+    if (-not $lastSyncDay) { $first = '0000-00-00' }
+    else {
+        $since = ([DateTime]$lastSyncDay).AddDays(-1).ToString('yyyy-MM-dd')
+        if ($since -lt $first) { $first = $since }
+    }
     $appRows = New-Object System.Collections.ArrayList
     foreach ($a in $apps.Values) {
         if ($a.day -ge $first) {
@@ -145,94 +159,7 @@ function Sync-Now {
     }
     Send-Rows 'app_usage' 'device,day,hour,app_id' $appRows
     Send-Rows 'screen_sessions' 'device,start_at' $sessRows
-    $script:historyUploaded = $true
-    Write-Log "Synced $($appRows.Count) app rows, $($sessRows.Count) sessions"
-}
-
-# --- main loop ---------------------------------------------------------------
-Write-Log "Agent started as '$Device'"
-$lastTick = [DateTimeOffset]::Now
-$lastProc = $null
-$current = $null         # current session hashtable
-$lastSave = [DateTime]::MinValue
-$lastSync = [DateTime]::MinValue
-
-while ($true) {
-    Start-Sleep -Seconds $TickSec
-    try {
-        $now = [DateTimeOffset]::Now
-        $gapMs = ($now - $lastTick).TotalMilliseconds
-        $elapsed = [Math]::Min($gapMs, $TickSec * 2000)
-        $lastTick = $now
-        # PC was asleep/hibernating: close the session at its last recorded moment.
-        if ($gapMs -gt 30000) { $current = $null; $lastProc = $null }
-        $idle = [LtWin32]::IdleMs()
-
-        $fgPid = [LtWin32]::ForegroundPid()
-        $proc = $null
-        if ($fgPid -gt 0) { try { $proc = (Get-Process -Id $fgPid).ProcessName } catch { } }
-        if ($proc -in $ExcludedProcs) { $proc = $null }
-
-        $active = $proc -and (($idle -lt $IdleLimitMs) -or ($proc -in $IdleExempt))
-
-        if ($active) {
-            $day = $now.ToString('yyyy-MM-dd'); $hour = $now.Hour
-            $key = "$day|$hour|$proc"
-            if (-not $apps.ContainsKey($key)) {
-                $apps[$key] = @{ day = $day; hour = $hour; app_id = $proc; app_name = (Get-AppName $proc $fgPid); ms = [long]0; launches = 0 }
-            }
-            $apps[$key].ms += [long]$elapsed
-            if ($proc -ne $lastProc) { $apps[$key].launches++ }
-            $lastProc = $proc
-
-            if (-not $current) {
-                $current = @{ start = (Format-Iso $now.AddMilliseconds(-$elapsed)); end = (Format-Iso $now) }
-                [void]$sessions.Add($current)
-            } else {
-                $current.end = Format-Iso $now
-            }
-        } else {
-            if ($current) {
-                # The session really ended when input stopped, not when we noticed.
-                $endAt = $now.AddMilliseconds(-[Math]::Min($idle, $IdleLimitMs))
-                $startAt = [DateTimeOffset]::Parse($current.start)
-                if ($endAt -lt $startAt) { $endAt = $startAt }
-                $current.end = Format-Iso $endAt
-                $current = $null
-            }
-            $lastProc = $null
-        }
-
-        if (((Get-Date) - $lastSave).TotalSeconds -ge 60) { Save-State; $lastSave = Get-Date }
-        if (((Get-Date) - $lastSync).TotalMinutes -ge $SyncEveryMin) {
-            $lastSync = Get-Date
-            try { Sync-Now; Save-State } catch { Write-Log "Sync failed: $_" }
-        }
-    } catch {
-        Write-Log "Tick error: $_"
-    }
-}
-
-function Sync-Now {
-    if (-not ($cfg -and $cfg.supabaseUrl -and $cfg.supabaseKey -and $cfg.syncKey)) { return }
-    $days = if ($historyUploaded) { 2 } else { $KeepDays }
-    $first = (Get-Date).Date.AddDays(-$days).ToString('yyyy-MM-dd')
-    $appRows = New-Object System.Collections.ArrayList
-    foreach ($a in $apps.Values) {
-        if ($a.day -ge $first) {
-            [void]$appRows.Add([ordered]@{ device = $Device; day = $a.day; hour = $a.hour; app_id = $a.app_id
-                app_name = $a.app_name; ms = $a.ms; launches = $a.launches; notifications = 0 })
-        }
-    }
-    $sessRows = New-Object System.Collections.ArrayList
-    foreach ($x in $sessions) {
-        if ($x.start.Substring(0, 10) -ge $first) {
-            [void]$sessRows.Add([ordered]@{ device = $Device; start_at = $x.start; end_at = $x.end })
-        }
-    }
-    Send-Rows 'app_usage' 'device,day,hour,app_id' $appRows
-    Send-Rows 'screen_sessions' 'device,start_at' $sessRows
-    $script:historyUploaded = $true
+    $script:lastSyncDay = $today.ToString('yyyy-MM-dd')
     Write-Log "Synced $($appRows.Count) app rows, $($sessRows.Count) sessions"
 }
 

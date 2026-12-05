@@ -6,10 +6,12 @@ import android.app.job.JobService
 class SyncJobService : JobService() {
     override fun onStartJob(params: JobParameters): Boolean {
         Thread {
+            var ok = false
             try {
-                Sync.periodic(applicationContext)
+                ok = Sync.periodic(applicationContext)
             } finally {
-                jobFinished(params, false)
+                // needsReschedule = true => retry with the job's backoff (e.g. no internet right now).
+                jobFinished(params, !ok)
             }
         }.start()
         return true
